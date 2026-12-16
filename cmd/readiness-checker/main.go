@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -272,32 +273,28 @@ func runCheckHTTP() {
 
 func attemptCheckEndpoints(ctx context.Context, clientset kubernetes.Interface, svcName, namespace string, existingEndpointSliceNames []string) error {
 	if existingEndpointSliceNames == nil {
-		endpointSlices, err := clientset.DiscoveryV1().EndpointSlices(namespace).List(ctx, metav1.ListOptions{})
+		endpointSlices, err := clientset.DiscoveryV1().EndpointSlices(namespace).List(ctx, metav1.ListOptions{LabelSelector: discoveryv1.LabelServiceName + "=" + svcName})
 		if err != nil {
 			return err
 		}
 		for _, e := range endpointSlices.Items {
-			for _, owner := range e.OwnerReferences {
-				if owner.Kind == "Service" && owner.Name == svcName {
-					// we are ready, no need to do further processing
-					for _, endpoint := range e.Endpoints {
-						if endpoint.Conditions.Ready != nil && *endpoint.Conditions.Ready {
-							return nil
-						}
-					}
-
-					// we aren't ready, need to store the endpoints to later fetch them with Get
-					if existingEndpointSliceNames == nil {
-						existingEndpointSliceNames = []string{}
-					}
-					for _, existing := range existingEndpointSliceNames {
-						if e.Name == existing {
-							continue
-						}
-					}
-					existingEndpointSliceNames = append(existingEndpointSliceNames, e.Name)
+			// we are ready, no need to do further processing
+			for _, endpoint := range e.Endpoints {
+				if endpoint.Conditions.Ready != nil && *endpoint.Conditions.Ready {
+					return nil
 				}
 			}
+
+			// we aren't ready, need to store the endpoints to later fetch them with Get
+			if existingEndpointSliceNames == nil {
+				existingEndpointSliceNames = []string{}
+			}
+			for _, existing := range existingEndpointSliceNames {
+				if e.Name == existing {
+					continue
+				}
+			}
+			existingEndpointSliceNames = append(existingEndpointSliceNames, e.Name)
 		}
 		return errNoReadyEndpoints
 	}
